@@ -1,0 +1,6 @@
+ultralytics
+pytesseract
+requests
+tqdm
+python-dotenv
+roboflow

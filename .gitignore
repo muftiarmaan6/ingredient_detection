@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# Environment
+.env
+
+# Data (large / not source-controlled)
+data/raw/*
+data/sampled/*
+data/annotated/*
+data/final/*
+!data/raw/.gitkeep
+!data/sampled/.gitkeep
+!data/annotated/.gitkeep
+!data/final/.gitkeep
+
+# Models and training runs
+models/*
+!models/.gitkeep
+runs/*
+!runs/.gitkeep
+*.pt
+
+# Jupyter
+.ipynb_checkpoints/
+notebooks/*
+!notebooks/.gitkeep
+
+# OS
+.DS_Store
+
+# Claude Code harness state
+.claude/
