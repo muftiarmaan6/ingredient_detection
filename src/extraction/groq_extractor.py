@@ -43,6 +43,7 @@ except ImportError:
     pass
 
 DEFAULT_GROQ_MODEL = os.environ.get("GROQ_MODEL", "qwen/qwen3.6-27b")
+FALLBACK_GROQ_MODEL = os.environ.get("GROQ_FALLBACK_MODEL", "qwen/qwen3.8-27b")
 CROPS_DIR = Path("output/crops")
 NUTRITION_DIR = Path("output/nutrition")
 
@@ -79,6 +80,23 @@ Rules you must follow exactly:
    capture the label's primary stated unit (e.g. serving_size: "1", serving_size_unit: "oz.").
    If no metric equivalent is printed anywhere on the label, leave both null - do not estimate
    or convert one yourself.
+9. In addition to transcribing the label, give a brief dietary suitability judgment based ONLY
+   on the nutrient values you just transcribed (not on the brand, product name, or anything not
+   derivable from the numbers). Populate "suitability":
+   - generally_suitable_for: a short list of groups this nutrient profile is broadly fine for
+     (e.g. "adults", "active individuals") - keep this list short and only include groups you
+     have an actual nutrient-based reason to include.
+   - caution_or_avoid_for: a list of {"group": ..., "reason": ...} objects for groups who should
+     be cautious about or avoid this product BECAUSE OF a specific value you transcribed - e.g.
+     {"group": "diabetics", "reason": "high sugar content (56g per 100g)"} or {"group":
+     "hypertension/kidney patients", "reason": "high sodium (900mg per 100g)"}. Only include a
+     group when a transcribed value actually supports it - do not pad the list with generic
+     entries. Consider age groups (e.g. young children, elderly), and specific conditions
+     (diabetes, hypertension, kidney disease, lactose intolerance if dairy is evident, etc.)
+     where a transcribed value gives real grounds for concern. If nothing in the transcribed
+     values gives grounds for caution, leave this list empty rather than inventing a reason.
+   - Do NOT set a "disclaimer" field yourself - it is added automatically afterward.
+   If no nutrient values could be transcribed at all, leave both suitability lists empty.
 
 Output schema (respond with exactly this shape, filling in what you can read):
 {
@@ -89,7 +107,11 @@ Output schema (respond with exactly this shape, filling in what you can read):
   "serving_size_ml": <number or null>,
   "per_serving": { <nutrient fields, see below> } or null,
   "per_100g": { <nutrient fields, see below> } or null,
-  "per_100ml": { <nutrient fields, see below> } or null
+  "per_100ml": { <nutrient fields, see below> } or null,
+  "suitability": {
+    "generally_suitable_for": [<string>, ...],
+    "caution_or_avoid_for": [{"group": <string>, "reason": <string>}, ...]
+  }
 }
 
 Each present block (per_serving / per_100g / per_100ml) should contain exactly these fields,
@@ -165,7 +187,7 @@ def call_groq_vision(client, model, crop_path):
         response_format={"type": "json_object"},
         temperature=0,
         reasoning_effort="none",
-        max_completion_tokens=2048,
+        max_completion_tokens=3072,
     )
     return response.choices[0].message.content
 
@@ -189,13 +211,23 @@ def parse_json_response(raw_text):
 
 
 def extract_nutrition(client, yolo_model, image_path, groq_model=DEFAULT_GROQ_MODEL,
-                       crops_dir=CROPS_DIR, conf=DEFAULT_CONF):
+                       crops_dir=CROPS_DIR, conf=DEFAULT_CONF, fallback_model=FALLBACK_GROQ_MODEL):
     """
     Full Part 2 pipeline for one image: detect -> crop -> Groq -> structured
     JSON. Never raises for expected failure modes (no detection, API error,
     bad JSON) - those are reported in the returned result dict instead, per
     the project's error-handling requirements.
+
+    If groq_model hits a rate limit specifically (not any other error - a
+    bad request or an auth failure would fail the same way on any model, so
+    retrying with a different one wouldn't help and would just mask the
+    real problem), automatically retries once with fallback_model, which
+    has its own separate daily quota on Groq. result["model"] and
+    result["fallback_used"] reflect whichever model actually produced the
+    response, so it's always clear from the saved JSON which one was used.
     """
+    import groq
+
     image_path = Path(image_path)
     result = {
         "success": False,
@@ -203,6 +235,8 @@ def extract_nutrition(client, yolo_model, image_path, groq_model=DEFAULT_GROQ_MO
         "box": None,
         "crop_path": None,
         "model": groq_model,
+        "fallback_used": False,
+        "both_groq_models_failed": False,
         "data": None,
         "raw_response": None,
         "issues": [],
@@ -225,6 +259,23 @@ def extract_nutrition(client, yolo_model, image_path, groq_model=DEFAULT_GROQ_MO
 
     try:
         raw_text = call_groq_vision(client, groq_model, crop_path)
+    except groq.RateLimitError as e:
+        if fallback_model and fallback_model != groq_model:
+            try:
+                raw_text = call_groq_vision(client, fallback_model, crop_path)
+                result["model"] = fallback_model
+                result["fallback_used"] = True
+            except Exception as e2:
+                result["error"] = (
+                    f"Groq API call failed on primary model {groq_model} (rate limited: {e}), "
+                    f"and fallback model {fallback_model} also failed: {e2}"
+                )
+                result["both_groq_models_failed"] = True
+                return result
+        else:
+            result["error"] = f"Groq API call failed (rate limited): {e}"
+            result["both_groq_models_failed"] = True
+            return result
     except Exception as e:
         result["error"] = f"Groq API call failed: {e}"
         return result

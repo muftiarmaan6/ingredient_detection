@@ -35,5 +35,7 @@ notebooks/*
 # Logs
 *.log
 
-# Claude Code harness state
+# Claude Code harness state / project instructions - not part of the actual codebase
 .claude/
+claude.md
+CLAUDE.md

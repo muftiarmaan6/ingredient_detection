@@ -26,7 +26,22 @@ Design notes, matching the extraction rules this schema has to survive:
   serving_size_ml is the same idea for liquids (e.g. "1 Tbsp (15 mL)" ->
   serving_size_ml: 15) - a label prints at most one of serving_size_g /
   serving_size_ml, never both.
+- suitability is Groq's own judgment call about who the product's nutrient
+  profile suggests should or shouldn't eat it (age group, gender,
+  illness/complications) - unlike every other field in this schema, this
+  is NOT a transcription of anything printed on the label. It's inherently
+  subjective LLM output, not a deterministic fact, and disclaimer is always
+  forced to a fixed string by validate_and_normalize regardless of what the
+  model wrote, so it's never missing and never phrased in a way that
+  understates it.
 """
+
+SUITABILITY_DISCLAIMER = (
+    "This is a general observation based on the nutrition facts label only, not medical "
+    "advice or a personalized recommendation. Consult a doctor or registered dietitian for "
+    "guidance specific to any individual, especially children, pregnancy, or a diagnosed "
+    "medical condition."
+)
 
 NUTRIENT_FIELDS = [
     "energy_kcal",
@@ -51,6 +66,14 @@ def empty_nutrient_block():
     return {field: None for field in NUTRIENT_FIELDS}
 
 
+def empty_suitability():
+    return {
+        "generally_suitable_for": [],
+        "caution_or_avoid_for": [],
+        "disclaimer": SUITABILITY_DISCLAIMER,
+    }
+
+
 def empty_extraction():
     """The full extraction schema, every field null/absent - the shape returned
     when nothing could be read at all."""
@@ -63,6 +86,7 @@ def empty_extraction():
         "per_serving": None,
         "per_100g": None,
         "per_100ml": None,
+        "suitability": empty_suitability(),
     }
 
 
@@ -110,4 +134,47 @@ def validate_and_normalize(data):
             issues.append(f"{block_name} had unrecognized fields, ignored: {sorted(unknown_keys)}")
         out[block_name] = normalized_block
 
+    out["suitability"] = _normalize_suitability(data.get("suitability"), issues)
+
     return out, issues
+
+
+def _normalize_suitability(raw, issues):
+    """
+    Normalize Groq's suitability judgment. Unlike the nutrient fields, this
+    content is the model's own reasoning rather than a transcription, so
+    normalization here is about shape-safety (never crash or propagate
+    garbage), not preserving printed values. The disclaimer is always the
+    fixed SUITABILITY_DISCLAIMER string - never taken from the model - so it
+    can never be missing, watered down, or phrased away.
+    """
+    out = empty_suitability()
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        issues.append(f"suitability was not a JSON object, dropped: {type(raw).__name__}")
+        return out
+
+    suitable = raw.get("generally_suitable_for")
+    if isinstance(suitable, list):
+        out["generally_suitable_for"] = [str(item) for item in suitable]
+    elif suitable is not None:
+        issues.append("suitability.generally_suitable_for was not a list, dropped")
+
+    caution = raw.get("caution_or_avoid_for")
+    if isinstance(caution, list):
+        normalized_caution = []
+        for entry in caution:
+            if isinstance(entry, dict) and "group" in entry:
+                normalized_caution.append({
+                    "group": str(entry.get("group")),
+                    "reason": str(entry.get("reason")) if entry.get("reason") is not None else None,
+                })
+            else:
+                issues.append(f"suitability.caution_or_avoid_for entry missing 'group', dropped: {entry!r}")
+        out["caution_or_avoid_for"] = normalized_caution
+    elif caution is not None:
+        issues.append("suitability.caution_or_avoid_for was not a list, dropped")
+
+    # disclaimer is intentionally never read from raw - always the fixed text.
+    return out

@@ -331,7 +331,7 @@ def _print_pipeline_report(image_path, extraction_result, score, nutrition_path,
     bar = "=" * 60
     print(f"\n{bar}\nImage: {image_path}\n{bar}")
 
-    print("\n[1/4] YOLO Detection")
+    print("\n[1/5] YOLO Detection")
     confidence = extraction_result.get("confidence")
     if confidence is None:
         print("  No nutrition_table detected. Stopping - Groq was not called.")
@@ -340,22 +340,38 @@ def _print_pipeline_report(image_path, extraction_result, score, nutrition_path,
     print(f"  Detected: nutrition_table  (confidence={confidence:.3f})")
     print(f"  Box: {tuple(round(v, 1) for v in extraction_result['box'])}")
 
-    print(f"\n[2/4] Groq Extraction ({extraction_result['model']})")
+    print(f"\n[2/5] Groq Extraction ({extraction_result['model']})")
     if not extraction_result["success"]:
         print(f"  FAILED: {extraction_result['error']}")
         print(bar)
         return
+    if extraction_result.get("fallback_used"):
+        print(f"  (primary model was rate-limited, fell back to {extraction_result['model']})")
     print("  Success")
     print(json.dumps(extraction_result["data"], indent=2))
     if extraction_result["issues"]:
         print("  Issues:", extraction_result["issues"])
 
-    print("\n[3/4] Saved outputs")
+    print("\n[3/5] Dietary Suitability (Groq's judgment, not a transcribed fact)")
+    suitability = extraction_result["data"].get("suitability") or {}
+    suitable_for = suitability.get("generally_suitable_for") or []
+    caution_for = suitability.get("caution_or_avoid_for") or []
+    if suitable_for:
+        print(f"  Generally suitable for: {', '.join(suitable_for)}")
+    if caution_for:
+        print("  Caution or avoid for:")
+        for entry in caution_for:
+            print(f"    - {entry.get('group')}: {entry.get('reason')}")
+    if not suitable_for and not caution_for:
+        print("  (no suitability judgment given)")
+    print(f"  {suitability.get('disclaimer', '')}")
+
+    print("\n[4/5] Saved outputs")
     print(f"  Crop:            {extraction_result['crop_path']}")
     print(f"  Extraction JSON: {nutrition_path}")
     print(f"  Score JSON:      {score_path}")
 
-    print("\n[4/4] Nutrition Index")
+    print("\n[5/5] Nutrition Index")
     if not score.get("computable"):
         print(f"  Not computable: {score.get('error')}")
         if score.get("rejected_values"):
