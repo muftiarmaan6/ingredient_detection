@@ -16,6 +16,16 @@ Design notes, matching the extraction rules this schema has to survive:
   between these - preserving the distinction *is* the point.
 - A label can show per-serving values, per-100g/ml values, or both. Both
   are kept side by side rather than one overwriting the other.
+- serving_size / serving_size_unit preserve whatever unit the label states
+  as the primary serving (e.g. "1", "oz.", or "1 1/4", "cup"). serving_size_g
+  is separate: the metric gram-equivalent almost every label also prints in
+  parentheses (e.g. "1 oz. (28g)" -> serving_size_g: 28), captured
+  specifically so per-serving values can be normalized to a per-100g basis
+  (Part 3's Nutri-Score needs this) without having to parse the freeform
+  serving_size string. Left null when the label doesn't print one.
+  serving_size_ml is the same idea for liquids (e.g. "1 Tbsp (15 mL)" ->
+  serving_size_ml: 15) - a label prints at most one of serving_size_g /
+  serving_size_ml, never both.
 """
 
 NUTRIENT_FIELDS = [
@@ -48,6 +58,8 @@ def empty_extraction():
         "nutrition_basis": "unknown",
         "serving_size": None,
         "serving_size_unit": None,
+        "serving_size_g": None,
+        "serving_size_ml": None,
         "per_serving": None,
         "per_100g": None,
         "per_100ml": None,
@@ -79,6 +91,8 @@ def validate_and_normalize(data):
 
     out["serving_size"] = data.get("serving_size")
     out["serving_size_unit"] = data.get("serving_size_unit")
+    out["serving_size_g"] = data.get("serving_size_g")
+    out["serving_size_ml"] = data.get("serving_size_ml")
 
     for block_name in ("per_serving", "per_100g", "per_100ml"):
         block = data.get(block_name)

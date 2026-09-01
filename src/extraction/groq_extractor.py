@@ -71,12 +71,22 @@ Rules you must follow exactly:
    Do not invent a plausible-sounding number.
 7. Respond with ONLY a single JSON object matching the schema you are given - no prose, no
    markdown code fences, no explanation.
+8. Many labels state the serving size in a non-metric unit but also print a metric gram or mL
+   equivalent in parentheses, e.g. "1 oz. (28g)", "1 1/4 cup (30g)", or "1 Tbsp (15 mL)" for a
+   liquid. When that parenthetical metric equivalent is printed, put its number in serving_size_g
+   (for a weight in grams) or serving_size_ml (for a volume in mL) - whichever the label actually
+   shows, never both. This is separate from serving_size/serving_size_unit, which should still
+   capture the label's primary stated unit (e.g. serving_size: "1", serving_size_unit: "oz.").
+   If no metric equivalent is printed anywhere on the label, leave both null - do not estimate
+   or convert one yourself.
 
 Output schema (respond with exactly this shape, filling in what you can read):
 {
   "nutrition_basis": "per_serving" | "per_100g" | "per_100ml" | "both" | "unknown",
   "serving_size": <number or string or null>,
   "serving_size_unit": <string or null>,
+  "serving_size_g": <number or null>,
+  "serving_size_ml": <number or null>,
   "per_serving": { <nutrient fields, see below> } or null,
   "per_100g": { <nutrient fields, see below> } or null,
   "per_100ml": { <nutrient fields, see below> } or null
