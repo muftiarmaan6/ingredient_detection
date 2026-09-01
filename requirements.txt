@@ -1,6 +1,3 @@
 ultralytics
-pytesseract
-requests
-tqdm
+groq
 python-dotenv
-roboflow

@@ -8,14 +8,14 @@ __pycache__/
 .env
 
 # Data (large / not source-controlled)
-data/raw/*
-data/sampled/*
-data/annotated/*
 data/final/*
-!data/raw/.gitkeep
-!data/sampled/.gitkeep
-!data/annotated/.gitkeep
 !data/final/.gitkeep
+
+# Detection input/output images
+input/*
+output/*
+!input/.gitkeep
+!output/.gitkeep
 
 # Models and training runs
 models/*
@@ -31,6 +31,9 @@ notebooks/*
 
 # OS
 .DS_Store
+
+# Logs
+*.log
 
 # Claude Code harness state
 .claude/

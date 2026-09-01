@@ -1,0 +1,99 @@
+"""
+JSON schema for structured nutrition-table extraction (Part 2).
+
+This is intentionally a plain-dict schema (no pydantic dependency) - the
+project stays dependency-light, and the validation this stage actually
+needs (known keys, right nesting, safe defaults) doesn't require a schema
+library. If Part 3's scoring logic later needs stricter typed access, this
+is the one place to upgrade.
+
+Design notes, matching the extraction rules this schema has to survive:
+
+- A single nutrient value can be a number, the literal string "unknown"/
+  a range like "<1" (the label truly says "less than 1 gram" - collapsing
+  that to 0 would fabricate a value the model never rejected but also
+  never confirmed), or null (not present / not readable). Never coerce
+  between these - preserving the distinction *is* the point.
+- A label can show per-serving values, per-100g/ml values, or both. Both
+  are kept side by side rather than one overwriting the other.
+"""
+
+NUTRIENT_FIELDS = [
+    "energy_kcal",
+    "energy_kj",
+    "total_fat_g",
+    "saturated_fat_g",
+    "trans_fat_g",
+    "cholesterol_mg",
+    "sodium_mg",
+    "total_carbohydrate_g",
+    "dietary_fiber_g",
+    "total_sugars_g",
+    "added_sugars_g",
+    "protein_g",
+]
+
+NUTRITION_BASIS_VALUES = {"per_serving", "per_100g", "per_100ml", "both", "unknown"}
+
+
+def empty_nutrient_block():
+    """A block of all-null nutrient fields - the shape Groq is asked to fill in."""
+    return {field: None for field in NUTRIENT_FIELDS}
+
+
+def empty_extraction():
+    """The full extraction schema, every field null/absent - the shape returned
+    when nothing could be read at all."""
+    return {
+        "nutrition_basis": "unknown",
+        "serving_size": None,
+        "serving_size_unit": None,
+        "per_serving": None,
+        "per_100g": None,
+        "per_100ml": None,
+    }
+
+
+def validate_and_normalize(data):
+    """
+    Take whatever dict Groq's JSON response decoded to and coerce it into
+    the canonical shape: known top-level keys only, missing nutrient fields
+    filled with null rather than silently dropped, unrecognized
+    nutrition_basis values downgraded to "unknown" rather than trusted.
+
+    Returns (normalized_dict, list_of_issues). issues is empty when the
+    input already matched the schema; it's never fatal - the caller decides
+    whether an issue-laden result still counts as a "success".
+    """
+    issues = []
+    if not isinstance(data, dict):
+        return empty_extraction(), [f"top-level response was not a JSON object: {type(data).__name__}"]
+
+    out = empty_extraction()
+
+    basis = data.get("nutrition_basis", "unknown")
+    if basis not in NUTRITION_BASIS_VALUES:
+        issues.append(f"unrecognized nutrition_basis {basis!r}, downgraded to 'unknown'")
+        basis = "unknown"
+    out["nutrition_basis"] = basis
+
+    out["serving_size"] = data.get("serving_size")
+    out["serving_size_unit"] = data.get("serving_size_unit")
+
+    for block_name in ("per_serving", "per_100g", "per_100ml"):
+        block = data.get(block_name)
+        if block is None:
+            continue
+        if not isinstance(block, dict):
+            issues.append(f"{block_name} was not a JSON object, dropped")
+            continue
+        normalized_block = empty_nutrient_block()
+        for field in NUTRIENT_FIELDS:
+            if field in block:
+                normalized_block[field] = block[field]
+        unknown_keys = set(block) - set(NUTRIENT_FIELDS)
+        if unknown_keys:
+            issues.append(f"{block_name} had unrecognized fields, ignored: {sorted(unknown_keys)}")
+        out[block_name] = normalized_block
+
+    return out, issues
